@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gestión Artesanal Pro</title>
+    <style>
+        :root { --primary: #5d4037; --accent: #d88261; --bg: #faf3e0; --white: #ffffff; }
+        body { font-family: 'Segoe UI', sans-serif; background-color: var(--bg); color: #333; margin: 0; padding: 15px; display: flex; flex-direction: column; align-items: center; }
+        .card { background: var(--white); padding: 20px; border-radius: 20px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); width: 100%; max-width: 500px; margin-bottom: 20px; box-sizing: border-box; }
+        
+        /* Calendario */
+        .calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; text-align: center; margin-top: 10px; }
+        .day { padding: 10px 5px; background: #eee; border-radius: 8px; font-size: 0.8rem; cursor: pointer; }
+        .day.selected { background: var(--primary); color: white; }
+
+        /* Totales */
+        .total-box { background: var(--primary); color: white; text-align: center; padding: 15px; border-radius: 15px; width: 100%; max-width: 500px; margin-bottom: 20px; box-sizing: border-box; }
+        
+        /* Stock por Producto */
+        .artesana-seccion { border-bottom: 2px solid #eee; padding: 10px 0; }
+        .artesana-nombre { font-weight: bold; color: var(--primary); display: block; margin-bottom: 5px; }
+        .producto-fila { display: flex; justify-content: space-between; align-items: center; background: #f9f9f9; padding: 8px; margin: 4px 0; border-radius: 8px; }
+        .controles { display: flex; align-items: center; gap: 8px; }
+        
+        input, select { width: 100%; padding: 12px; margin: 5px 0 10px 0; border: 1px solid #ddd; border-radius: 10px; box-sizing: border-box; }
+        .btn { width: 100%; padding: 12px; border-radius: 10px; border: none; font-weight: bold; cursor: pointer; }
+        .btn-add { background: var(--accent); color: white; }
+        .btn-small { padding: 5px 10px; font-size: 0.8rem; background: #eee; }
+        
+        .autocomplete-list { position: absolute; background: white; width: 100%; z-index: 100; border: 1px solid #ddd; border-radius: 10px; max-height: 150px; overflow-y: auto; }
+        .item-sug { padding: 10px; border-bottom: 1px solid #eee; }
+    </style>
+</head>
+<body>
+
+    <div class="card">
+        <div style="display:flex; justify-content:space-between">
+            <button onclick="changeMonth(-1)">◀</button>
+            <h3 id="monthTitle"></h3>
+            <button onclick="changeMonth(1)">▶</button>
+        </div>
+        <div id="calendarGrid" class="calendar-grid"></div>
+    </div>
+
+    <div class="total-box">
+        <span>TOTAL DEL DÍA</span>
+        <h2 id="totalDiaDisplay">$0.00</h2>
+        <small id="fechaDisplay"></small>
+    </div>
+
+    <div class="card">
+        <h3>Registrar Venta</h3>
+        <label>Artesana</label>
+        <div style="position:relative">
+            <input type="text" id="v_artesana" oninput="sugerirNombres(this.value)" placeholder="Buscar artesana..." autocomplete="off">
+            <div id="sug_box" class="autocomplete-list" style="display:none"></div>
+        </div>
+        <label>Producto de su inventario</label>
+        <select id="v_producto"><option value="">Selecciona artesana primero</option></select>
+        <label>Precio de Venta ($)</label>
+        <input type="number" id="v_precio" placeholder="0.00">
+        <button class="btn btn-add" onclick="registrarVenta()">Vender y Descontar Stock</button>
+    </div>
+
+    <div class="card">
+        <h3>📦 Inventario por Artesana</h3>
+        <div id="inventarioRaiz"></div>
+    </div>
+
+    <div class="card">
+        <h3>Historial del Día</h3>
+        <table style="width:100%"><tbody id="tablaVentas"></tbody></table>
+    </div>
+
+<script>
+    const NOMBRES = ["Ana curiqueo", "Arcencio Briones", "Carlos Alarcón", "Edit manquilef", "Gabriela áyelef", "Gladys allilef", "Gloria millacan", "Hilda millache", "Lucia Peralta", "Ynes Alarcon", "Maria berna", "Maria cifuentes", "Mónica biolley", "Norma millache", "Ricardo Carvajal", "Rosa sanhueza", "Alejandra leon", "Ekolif", "Peumayen"];
+
+    let ventasDB = JSON.parse(localStorage.getItem('v_db')) || {};
+    let stockDB = JSON.parse(localStorage.getItem('s_db')) || {}; 
+    // Estructura stockDB: { "Ana curiqueo": [{nombre: "Manta", cant: 5}, {...}] }
+
+    let viewDate = new Date();
+    let selectedDate = new Date().toISOString().split('T')[0];
+
+    // --- FUNCIONES DE STOCK ---
+    function agregarNuevoProducto(nombreArt) {
+        const prodNombre = prompt("Nombre del nuevo producto para " + nombreArt);
+        const cantInic = parseInt(prompt("Cantidad inicial:", "0"));
+        if(prodNombre && !isNaN(cantInic)) {
+            if(!stockDB[nombreArt]) stockDB[nombreArt] = [];
+            stockDB[nombreArt].push({ nombre: prodNombre, cant: cantInic });
+            guardarYRender();
+        }
+    }
+
+    function modStock(nombreArt, idxProd, cant) {
+        stockDB[nombreArt][idxProd].cant = Math.max(0, stockDB[nombreArt][idxProd].cant + cant);
+        guardarYRender();
+    }
+
+    function renderInventario() {
+        const div = document.getElementById('inventarioRaiz');
+        div.innerHTML = '';
+        NOMBRES.sort().forEach(n => {
+            let html = `<div class="artesana-seccion">
+                <span class="artesana-nombre">${n} <button class="btn-small" onclick="agregarNuevoProducto('${n}')">+ Producto</button></span>`;
+            if(stockDB[n]) {
+                stockDB[n].forEach((p, i) => {
+                    html += `<div class="producto-fila">
+                        <span>${p.nombre}</span>
+                        <div class="controles">
+                            <button onclick="modStock('${n}', ${i}, -1)">-</button>
+                            <b>${p.cant}</b>
+                            <button onclick="modStock('${n}', ${i}, 1)">+</button>
+                        </div>
+                    </div>`;
+                });
+            }
+            html += `</div>`;
+            div.innerHTML += html;
+        });
+    }
+
+    // --- VENTA Y AUTOCOMPLETADO ---
+    function sugerirNombres(val) {
+        const box = document.getElementById('sug_box');
+        if(!val) { box.style.display='none'; return; }
+        const f = NOMBRES.filter(n => n.toLowerCase().includes(val.toLowerCase()));
+        box.innerHTML = f.map(n => `<div class="item-sug" onclick="seleccionarArt('${n}')">${n}</div>`).join('');
+        box.style.display = 'block';
+    }
+
+    function seleccionarArt(n) {
+        document.getElementById('v_artesana').value = n;
+        document.getElementById('sug_box').style.display = 'none';
+        const sel = document.getElementById('v_producto');
+        sel.innerHTML = (stockDB[n] || []).map(p => `<option value="${p.nombre}">${p.nombre} (Stock: ${p.cant})</option>`).join('') || '<option>Sin productos</option>';
+    }
+
+    function registrarVenta() {
+        const art = document.getElementById('v_artesana').value;
+        const prodNom = document.getElementById('v_producto').value;
+        const precio = parseFloat(document.getElementById('v_precio').value);
+
+        if(art && prodNom && precio) {
+            const pIdx = stockDB[art].findIndex(x => x.nombre === prodNom);
+            if(stockDB[art][pIdx].cant <= 0) return alert("Sin stock de este producto");
+
+            stockDB[art][pIdx].cant--;
+            if(!ventasDB[selectedDate]) ventasDB[selectedDate] = [];
+            ventasDB[selectedDate].push({ artesana: art, producto: prodNom, precio: precio });
+            
+            document.getElementById('v_precio').value = '';
+            guardarYRender();
+        }
+    }
+
+    // --- CALENDARIO Y GENERAL ---
+    function guardarYRender() {
+        localStorage.setItem('v_db', JSON.stringify(ventasDB));
+        localStorage.setItem('s_db', JSON.stringify(stockDB));
+        renderInventario();
+        renderVentasYTotal();
+    }
+
+    function renderVentasYTotal() {
+        const lista = document.getElementById('tablaVentas');
+        const tDisp = document.getElementById('totalDiaDisplay');
+        document.getElementById('fechaDisplay').innerText = selectedDate;
+        lista.innerHTML = '';
+        let t = 0;
+        (ventasDB[selectedDate] || []).forEach(v => {
+            t += v.precio;
+            lista.innerHTML += `<tr><td><b>${v.artesana}</b><br>${v.producto}</td><td style="text-align:right">$${v.precio.toFixed(2)}</td></tr>`;
+        });
+        tDisp.innerText = `$${t.toFixed(2)}`;
+    }
+
+    function renderCal() {
+        const grid = document.getElementById('calendarGrid');
+        grid.innerHTML = '';
+        const y = viewDate.getFullYear(), m = viewDate.getMonth();
+        document.getElementById('monthTitle').innerText = new Intl.DateTimeFormat('es',{month:'long',year:'numeric'}).format(viewDate);
+        const first = new Date(y, m, 1).getDay();
+        const days = new Date(y, m+1, 0).getDate();
+        for(let i=0; i<first; i++) grid.innerHTML += `<div></div>`;
+        for(let d=1; d<=days; d++) {
+            let ds = `${y}-${(m+1).toString().padStart(2,'0')}-${d.toString().padStart(2,'0')}`;
+            grid.innerHTML += `<div class="day ${ds===selectedDate?'selected':''}" onclick="selectedDate='${ds}'; renderCal(); renderVentasYTotal();">${d}</div>`;
+        }
+    }
+
+    function changeMonth(v) { viewDate.setMonth(viewDate.getMonth()+v); renderCal(); }
+
+    renderCal();
+    guardarYRender();
+</script>
+</body>
+</html>
